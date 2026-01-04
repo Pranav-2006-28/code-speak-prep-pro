@@ -1,5 +1,6 @@
 
-const GOOGLE_API_KEY = "AIzaSyAuC6bZj7uQD67I8C_pVfcQ4eFHoDMfBmA";
+// Google AI Studio API Key
+const GOOGLE_API_KEY = "AIzaSyBJkmHNOMaBgfEmtDFAUbvgafq-SYtxrww";
 
 // Helper function to delay execution
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -155,78 +156,177 @@ Feedback on clarity, relevance, and professionalism:`
 export async function generateDSAProblem(difficulty: string): Promise<any> {
   console.log("Generating DSA problem with Google Gemini, difficulty:", difficulty);
   
+  // Add timestamp and random seed for uniqueness
+  const timestamp = Date.now();
+  const randomSeed = Math.random().toString(36).substring(2, 15);
+  
   const makeProblemCall = async () => {
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-exp:generateContent?key=${GOOGLE_API_KEY}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        contents: [{
+    try {
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GOOGLE_API_KEY}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          contents: [{
           parts: [{
-            text: `Create a ${difficulty} DSA coding problem. Return only valid JSON, no markdown:
+            text: `Create a UNIQUE ${difficulty} level Data Structures and Algorithms problem.
 
+IMPORTANT: Create a completely NEW and DIFFERENT problem each time. Do not repeat previous problems.
+Problem seed: ${randomSeed} | Timestamp: ${timestamp}
+
+Focus on diverse topics like:
+- Arrays, Strings, Hash Maps
+- Linked Lists, Stacks, Queues
+- Trees (Binary, BST, Tries)
+- Graphs (DFS, BFS, Shortest Path)
+- Dynamic Programming
+- Greedy Algorithms
+- Sorting & Searching
+- Sliding Window, Two Pointers
+- Heaps & Priority Queues
+
+CRITICAL: Return ONLY valid JSON with ALL values as strings. No nested objects or arrays in example fields.
+
+Required format:
 {
-  "title": "Short problem name",
-  "description": "Clear problem statement",
+  "title": "Problem Name (string)",
+  "description": "Problem statement as a single string",
   "difficulty": "${difficulty}",
-  "examples": [{"input": "example", "output": "result", "explanation": "why"}],
-  "constraints": ["constraint 1", "constraint 2"],
-  "hints": ["hint 1", "hint 2"]
-}`
+  "examples": [
+    {
+      "input": "All input data as a formatted string (e.g., 'arr = [1,2,3], target = 5')",
+      "output": "Expected output as a string (e.g., '[0, 2]')",
+      "explanation": "Why this output as a string"
+    }
+  ],
+  "constraints": ["constraint 1 as string", "constraint 2 as string"],
+  "hints": ["hint 1 as string", "hint 2 as string"]
+}
+
+Example of CORRECT format:
+{
+  "input": "n = 5, k = 2, edges = [[0,1],[1,2],[2,3],[3,4]]",
+  "output": "true",
+  "explanation": "The graph is connected"
+}
+
+Do NOT return nested objects like {"n": 5, "k": 2}. Convert everything to strings.`
           }]
-        }],
-        generationConfig: {
-          maxOutputTokens: 2000,
-          temperature: 0.7,
-          topP: 0.95,
-        }
-      }),
-    });
+          }],
+          generationConfig: {
+            maxOutputTokens: 4000,
+            temperature: 0.7,
+            topP: 0.95,
+          }
+        }),
+      });
 
     if (!response.ok) {
       const errorText = await response.text();
-      throw new Error(`Problem generation failed: ${response.status} ${response.statusText} - ${errorText}`);
+      console.error("API Error Response:", errorText);
+
+      // 429 here is almost always Google-side quota/rate limiting for YOUR project/key.
+      // It can happen even with a valid key (e.g. free-tier quota = 0, daily limit reached, or per-minute token cap).
+      if (response.status === 429) {
+        throw new Error(
+          "⚠️ Google quota/rate limit hit (429). Your API key is valid, but Google is blocking requests for now. " +
+            "Wait ~30s and try again. If it keeps happening, enable billing/paid quota for Gemini in Google AI Studio / Google Cloud, " +
+            "or switch this app to Lovable Cloud built-in AI to avoid Google key quotas."
+        );
+      }
+
+      if (response.status === 403) {
+        throw new Error(
+          "⚠️ Google API key forbidden (403). Please ensure the Gemini API is enabled for this key/project and the key has permission to call generativelanguage.googleapis.com."
+        );
+      }
+
+      throw new Error(`Problem generation failed: ${response.status} ${response.statusText}`);
     }
 
-    const result = await response.json();
-    console.log("Problem generation result:", result);
-    
-    // Check if we have valid content
-    if (!result.candidates?.[0]?.content?.parts?.[0]?.text) {
-      console.error("No text in API response. Response:", JSON.stringify(result, null, 2));
-      throw new Error("API returned empty response. Please try again.");
-    }
-    
-    try {
+      const result = await response.json();
+      console.log("Problem generation result:", JSON.stringify(result, null, 2));
+      
+      // Check if we have valid content
+      if (!result.candidates?.[0]?.content?.parts?.[0]?.text) {
+        console.error("No text in API response. Full response:", JSON.stringify(result, null, 2));
+        
+        // Check for specific finish reasons
+        const finishReason = result.candidates?.[0]?.finishReason;
+        if (finishReason === 'MAX_TOKENS') {
+          throw new Error("Response too long. Retrying with adjusted settings...");
+        } else if (finishReason === 'SAFETY') {
+          throw new Error("Content filtered by safety settings. Please try again.");
+        }
+        
+        throw new Error(`API returned no content. Finish reason: ${finishReason || 'unknown'}`);
+      }
+      
       let jsonText = result.candidates[0].content.parts[0].text;
+      console.log("Raw AI response:", jsonText);
       
       // Clean up the response - remove markdown code blocks if present
       jsonText = jsonText.replace(/```json\s*/, '').replace(/```\s*$/, '').trim();
       
       const parsed = JSON.parse(jsonText);
       console.log("Successfully parsed problem:", parsed.title);
-      return parsed;
-    } catch (parseError) {
-      console.error("Failed to parse generated problem JSON:", parseError);
-      console.error("Raw response text:", result.candidates[0].content.parts[0].text);
-      // Return a fallback problem if JSON parsing fails
-      return {
-        title: `${difficulty.charAt(0).toUpperCase() + difficulty.slice(1)} Array Problem`,
-        description: "Find the solution to this array-based problem using optimal time and space complexity.",
-        difficulty: difficulty,
-        examples: [
-          {
-            input: "arr = [1, 2, 3, 4, 5]",
-            output: "result",
-            explanation: "Process the array according to the problem requirements."
-          }
-        ],
-        constraints: ["1 <= arr.length <= 1000", "Values are integers"],
-        hints: ["Consider using two pointers", "Think about time complexity"]
+      
+      // Helper function to deeply convert any value to string
+      const deepStringify = (value: any): string => {
+        if (value === null || value === undefined) {
+          return '';
+        }
+        if (typeof value === 'object') {
+          // Pretty print objects/arrays for readability
+          return JSON.stringify(value, null, 2);
+        }
+        return String(value);
       };
+      
+      // Sanitize the parsed data to ensure ALL values are strings (no nested objects allowed)
+      const sanitized = {
+        title: deepStringify(parsed.title || 'Coding Challenge'),
+        description: deepStringify(parsed.description || 'Solve this problem'),
+        difficulty: deepStringify(parsed.difficulty || difficulty),
+        examples: (parsed.examples || []).map((ex: any) => ({
+          input: deepStringify(ex.input || ''),
+          output: deepStringify(ex.output || ''),
+          explanation: deepStringify(ex.explanation || '')
+        })),
+        constraints: (parsed.constraints || []).map((c: any) => deepStringify(c)),
+        hints: (parsed.hints || []).map((h: any) => deepStringify(h))
+      };
+      
+      console.log("Sanitized problem:", sanitized);
+      return sanitized;
+      
+    } catch (parseError: any) {
+      console.error("Error in DSA problem generation:", parseError);
+      
+      // If it's a JSON parse error, return a fallback
+      if (parseError instanceof SyntaxError) {
+        console.error("JSON parse failed. Returning fallback problem.");
+        return {
+          title: `${difficulty.charAt(0).toUpperCase() + difficulty.slice(1)} Coding Challenge`,
+          description: "Solve this algorithmic problem using optimal time and space complexity.",
+          difficulty: difficulty,
+          examples: [
+            {
+              input: "arr = [1, 2, 3, 4, 5]",
+              output: "result",
+              explanation: "Process the array according to the problem requirements."
+            }
+          ],
+          constraints: ["1 <= arr.length <= 1000", "Values are integers"],
+          hints: ["Consider edge cases", "Think about time complexity"]
+        };
+      }
+      
+      // Re-throw other errors
+      throw parseError;
     }
   };
 
-  return retryApiCall(makeProblemCall, 3, 2000);
+  return retryApiCall(makeProblemCall, 3, 3000);
 }
