@@ -1,10 +1,14 @@
 import cloudinary from "cloudinary";
-import { env } from "./env";
+import { env, isCloudinaryConfigured } from "./env";
 
-cloudinary.v2.config({
-  cloud_name: env.CLOUDINARY_CLOUD_NAME,
-  api_key: env.CLOUDINARY_API_KEY,
-  api_secret: env.CLOUDINARY_API_SECRET,
-});
+if (isCloudinaryConfigured()) {
+  cloudinary.v2.config({
+    cloud_name: env.CLOUDINARY_CLOUD_NAME,
+    api_key: env.CLOUDINARY_API_KEY,
+    api_secret: env.CLOUDINARY_API_SECRET,
+  });
+} else {
+  console.warn("⚠️  Cloudinary not fully configured — file uploads will be skipped or return 503.");
+}
 
-export { cloudinary };
+export { cloudinary, isCloudinaryConfigured };

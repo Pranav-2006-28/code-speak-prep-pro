@@ -10,96 +10,30 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Mic, Square, Volume2, ChevronRight, Type, Brain, ArrowLeft, Play, Pause, RotateCcw, Sparkles } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useToast } from "@/hooks/use-toast";
-import { transcribeAudio, scoreAnswer, type AnswerScores } from "@/lib/google";
+import type { AnswerScores } from "@/lib/google";
 import { motion } from "framer-motion";
 import Navbar from "@/components/Navbar";
 import { InterviewsAPI } from "@/lib/api/interviews";
 import { useAuth } from "@/contexts/AuthContext";
 import VoiceWaveform from "@/components/VoiceWaveform";
+const TECH_KEYWORDS = /\b(algorithm|complexity|O\(|time|space|api|database|index|cache|scal|latency|throughput|async|thread|memory|state|component|render|http|https|json|schema|hash|tree|graph|stack|queue|heap|token|jwt|oauth|deploy|docker|kubernetes|test|unit|integration|mutex|lock|transaction)\b/gi;
 
 const ROLE_BANK: Record<string, string[]> = {
-  "Frontend Engineer": [
-    "Explain the difference between let, const, and var in JavaScript.",
-    "How does the React virtual DOM work and why is it useful?",
-    "Describe how you would optimize the performance of a slow React page.",
-    "What is the difference between controlled and uncontrolled components?",
-    "Explain event bubbling, capturing, and delegation.",
-    "How would you implement debouncing and throttling? When would you use each?",
-    "What are CSS specificity and cascade? Walk me through a resolution example.",
-    "How do you handle accessibility (a11y) in a web app?",
-    "Explain how useEffect works and common pitfalls.",
-    "How would you architect a large-scale React application?",
-  ],
-  "Backend Engineer": [
-    "Explain the difference between SQL and NoSQL databases with real examples.",
-    "How does indexing work in databases, and when can it hurt performance?",
-    "Explain REST vs GraphQL vs gRPC and trade-offs.",
-    "How would you design a rate limiter?",
-    "What is idempotency and why is it critical in APIs?",
-    "Explain optimistic vs pessimistic locking.",
-    "Walk through how you would debug a slow endpoint in production.",
-    "How would you handle authentication and authorization in a microservice architecture?",
-    "Explain database transactions and ACID properties.",
-    "How does horizontal scaling differ from vertical scaling?",
-  ],
-  "Full-Stack Engineer": [
-    "Walk me through the lifecycle of an HTTP request from browser to database and back.",
-    "How would you design a URL shortener like bit.ly?",
-    "How do you handle authentication end-to-end (JWT, cookies, refresh)?",
-    "Explain CORS and how to configure it safely.",
-    "How do you approach optimistic UI updates with server errors?",
-    "Explain server-side rendering vs static generation vs client rendering.",
-    "How would you design an infinite scroll feed?",
-    "Describe how you would deploy a full-stack app with zero downtime.",
-    "How do you handle file uploads securely?",
-    "Explain how WebSockets differ from long polling.",
-  ],
-  "Data Scientist": [
-    "Explain bias vs variance and how to control them.",
-    "What is the difference between supervised, unsupervised, and reinforcement learning?",
-    "Explain precision, recall, F1, and when each matters.",
-    "How would you handle a dataset with severe class imbalance?",
-    "Explain gradient descent and its variants.",
-    "Describe how a decision tree makes splits.",
-    "What is regularization? Explain L1 vs L2.",
-    "How would you validate a machine learning model in production?",
-    "Explain the curse of dimensionality.",
-    "Walk me through a project you're most proud of and what went wrong.",
-  ],
-  "DevOps / SRE": [
-    "Explain the difference between containers and virtual machines.",
-    "How does Kubernetes handle scheduling and self-healing?",
-    "Walk through a blue/green vs canary deployment strategy.",
-    "How would you set up observability for a new microservice?",
-    "Explain infrastructure as code and its benefits.",
-    "How do you handle secret management in CI/CD?",
-    "What are SLIs, SLOs and SLAs?",
-    "How would you debug a production outage?",
-    "Explain how DNS works.",
-    "How do you approach cost optimization on cloud platforms?",
-  ],
-  "Mobile Engineer": [
-    "Compare native vs React Native vs Flutter for a new app.",
-    "How do you handle offline-first data sync?",
-    "Explain the mobile app release process (App Store / Play Store).",
-    "How would you profile and reduce app startup time?",
-    "Explain memory management on iOS or Android.",
-    "How do you handle push notifications end-to-end?",
-    "Describe how you'd secure sensitive data on a mobile device.",
-    "How do you test on multiple screen sizes and OS versions?",
-    "Explain your approach to state management in mobile apps.",
-    "How do you keep an app performant on low-end devices?",
-  ],
+  "Frontend Engineer": ["React", "JavaScript", "CSS", "Performance", "Web Architecture"],
+  "Backend Engineer": ["Node.js", "Databases", "API Design", "System Design", "Security"],
+  "Full-Stack Engineer": ["React", "Node.js", "Databases", "System Architecture"],
+  "Data Scientist": ["Python", "Machine Learning", "Statistics", "SQL"],
+  "Machine Learning Engineer": ["Python", "TensorFlow/PyTorch", "Model Deployment", "Data Pipelines"],
+  "DevOps Engineer": ["Docker", "Kubernetes", "CI/CD", "Cloud Infrastructure"],
+  "Product Manager": ["Product Strategy", "Agile", "User Stories", "Metrics"],
 };
-
-const TECH_KEYWORDS = /\b(algorithm|complexity|O\(|time|space|api|database|index|cache|scal|latency|throughput|async|thread|memory|state|component|render|http|https|json|schema|hash|tree|graph|stack|queue|heap|token|jwt|oauth|deploy|docker|kubernetes|test|unit|integration|mutex|lock|transaction)\b/gi;
 
 export default function TechnicalInterview() {
   const { user } = useAuth();
   const { toast } = useToast();
-  const [role, setRole] = useState<string>(user?.targetRole && ROLE_BANK[user.targetRole] ? user.targetRole : "Frontend Engineer");
+  const [role, setRole] = useState<string>(user?.targetRole || "Frontend Engineer");
   const [customRole, setCustomRole] = useState("");
-  const questions = useMemo(() => ROLE_BANK[role] ?? ROLE_BANK["Frontend Engineer"], [role]);
+  const [questions, setQuestions] = useState<string[]>([]);
   const [started, setStarted] = useState(false);
   const [current, setCurrent] = useState(0);
   const [isRecording, setIsRecording] = useState(false);
@@ -115,6 +49,8 @@ export default function TechnicalInterview() {
   const [feedback, setFeedback] = useState("");
   const [answers, setAnswers] = useState<{ question: string; answer: string; score: number; feedback: string; scores: AnswerScores & { technical: number } }[]>([]);
   const [saved, setSaved] = useState(false);
+  const [activeRole, setActiveRole] = useState<string>(user?.targetRole || "Frontend Engineer");
+  const sessionStartRef = useRef<number>(Date.now());
   const recRef = useRef<MediaRecorder | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const timerRef = useRef<number | null>(null);
@@ -131,30 +67,52 @@ export default function TechnicalInterview() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const scoreTech = (text: string) => {
-    const base = scoreAnswer("", text);
-    const hits = (text.match(TECH_KEYWORDS) ?? []).length;
-    const technical = Math.min(100, 40 + hits * 8 + (text.length > 200 ? 15 : 0));
-    const overall = Math.round(base.overall * 0.6 + technical * 0.4);
-    return { ...base, technical, overall };
+  const startInterviewFlow = async () => {
+    const target = customRole.trim() || role;
+    setLoading(true);
+    try {
+      const data = await InterviewsAPI.startTechnical(target);
+      setActiveRole(target);
+      sessionStartRef.current = Date.now();
+      setQuestions(data.questions);
+      setStarted(true);
+    } catch (err) {
+      toast({
+        title: "Error loading questions",
+        description: err instanceof Error ? err.message : "Could not reach backend",
+        variant: "destructive",
+      });
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const buildFeedback = (text: string, s: AnswerScores & { technical: number }) => {
-    const bits: string[] = [];
-    if (s.technical < 55) bits.push("Add more concrete technical terminology, trade-offs, and complexity analysis.");
-    else bits.push("Solid technical depth — keep grounding answers in specifics.");
-    if (text.length < 150) bits.push("Extend the answer with an example or a short walk-through.");
-    if (s.confidence < 70) bits.push("Reduce filler words and pause instead — it reads more confident.");
-    if (s.communication < 65) bits.push("Structure the answer: state the concept, give an example, then a trade-off.");
-    return bits.join(" ");
-  };
-
-  const analyze = async (text: string) => {
-    setTranscript(text);
-    const s = scoreTech(text);
-    setScores(s);
-    setFeedback(buildFeedback(text, s));
-    toast({ title: "Analyzed", description: `Score ${s.overall}/100 · Tech ${s.technical}/100` });
+  const processAudio = async (audioBlob: Blob) => {
+    setLoading(true);
+    try {
+      const q = questions[current];
+      const formData = new FormData();
+      formData.append("question", q);
+      formData.append("type", "technical");
+      formData.append("audio", audioBlob, "answer.webm");
+      
+      const result = await InterviewsAPI.submitAnswer(formData);
+      setTranscript(result.transcript || "Audio received");
+      setScores({ 
+        overall: result.score, 
+        confidence: result.score, 
+        communication: result.score, 
+        grammar: result.score, 
+        vocabulary: result.score, 
+        professionalism: result.score,
+        technical: result.score
+      });
+      setFeedback(result.feedback);
+      toast({ title: "Analyzed", description: `Score: ${result.score}/100` });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to process audio.";
+      toast({ title: "Audio analysis failed", description: msg, variant: "destructive", duration: 6000 });
+    } finally { setLoading(false); }
   };
 
   const startRec = async () => {
@@ -207,9 +165,7 @@ export default function TechnicalInterview() {
 
   const submitRecording = async () => {
     if (!audioBlob) return;
-    setLoading(true);
-    try { await analyze(await transcribeAudio(audioBlob)); }
-    finally { setLoading(false); }
+    await processAudio(audioBlob);
   };
 
   const submitTyped = async () => {
@@ -218,7 +174,31 @@ export default function TechnicalInterview() {
       return;
     }
     setLoading(true);
-    try { await analyze(typed); } finally { setLoading(false); }
+    try {
+      const q = questions[current];
+      const result = await InterviewsAPI.submitTypedAnswer(q, typed, "technical");
+      setTranscript(typed);
+      setScores({ 
+        overall: result.score, 
+        confidence: result.score, 
+        communication: result.score, 
+        grammar: result.score, 
+        vocabulary: result.score, 
+        professionalism: result.score,
+        technical: result.score
+      });
+      setFeedback(result.feedback);
+      toast({
+        title: result.scoringMode === "heuristic" ? "Analyzed (Heuristic)" : "Analyzed",
+        description: `Score: ${result.score}/100`,
+      });
+    } catch (err) {
+      toast({
+        title: "Analysis failed",
+        description: err instanceof Error ? err.message : "Could not analyze answer",
+        variant: "destructive",
+      });
+    } finally { setLoading(false); }
   };
 
   const next = () => {
@@ -232,30 +212,43 @@ export default function TechnicalInterview() {
     }
   };
 
-  const finish = () => {
+  const finish = async () => {
     if (!user || !scores) return;
     const final = [...answers, { question: questions[current], answer: transcript, score: scores.overall, feedback, scores }];
     const avg = (k: keyof (AnswerScores & { technical: number })) =>
       Math.round(final.reduce((a, b) => a + (b.scores[k] as number), 0) / final.length);
     const overall = avg("overall");
-    InterviewsAPI.create({
-      userId: user._id,
-      type: "technical",
-      role,
-      questions: final.map((f) => ({ question: f.question, answer: f.answer, score: f.score, feedback: f.feedback })),
-      scores: {
-        confidence: avg("confidence"),
-        communication: avg("communication"),
-        grammar: avg("grammar"),
-        vocabulary: avg("vocabulary"),
-        professionalism: avg("professionalism"),
-        technical: avg("technical"),
-      },
-      overallScore: overall,
-    });
-    setAnswers(final);
-    setSaved(true);
-    toast({ title: "🎉 Session saved", description: `Overall ${overall}/100` });
+    const durationMinutes = Math.max(1, Math.round((Date.now() - sessionStartRef.current) / 60000));
+    setLoading(true);
+    try {
+      await InterviewsAPI.create({
+        userId: user._id,
+        type: "technical",
+        role: activeRole,
+        questions: final.map((f) => ({ question: f.question, answer: f.answer, score: f.score, feedback: f.feedback })),
+        scores: {
+          confidence: avg("confidence"),
+          communication: avg("communication"),
+          grammar: avg("grammar"),
+          vocabulary: avg("vocabulary"),
+          professionalism: avg("professionalism"),
+          technical: avg("technical"),
+        },
+        overallScore: overall,
+        durationMinutes,
+      } as any);
+      setAnswers(final);
+      setSaved(true);
+      toast({ title: "Session saved", description: `Overall ${overall}/100` });
+    } catch (err) {
+      toast({
+        title: "Could not save session",
+        description: err instanceof Error ? err.message : "Server error",
+        variant: "destructive",
+      });
+    } finally {
+      setLoading(false);
+    }
   };
 
   const reset = () => {
@@ -264,7 +257,7 @@ export default function TechnicalInterview() {
   };
 
   const speak = (q: string) => { const u = new SpeechSynthesisUtterance(q); u.rate = 0.9; speechSynthesis.speak(u); };
-  const progress = ((current + (feedback ? 1 : 0)) / questions.length) * 100;
+  const progress = questions.length > 0 ? ((current + (feedback ? 1 : 0)) / questions.length) * 100 : 0;
 
   return (
     <div className="min-h-screen bg-background">
@@ -305,10 +298,9 @@ export default function TechnicalInterview() {
                   <Label className="text-xs">Or type a custom role (uses Full-Stack question bank)</Label>
                   <Input value={customRole} onChange={(e) => setCustomRole(e.target.value)} placeholder="e.g. ML Platform Engineer" />
                 </div>
-                <Button size="lg" className="w-full gradient-brand font-semibold" onClick={() => {
-                  if (customRole.trim()) setRole("Full-Stack Engineer");
-                  setStarted(true);
-                }}>Start Interview</Button>
+                <Button size="lg" className="w-full gradient-brand font-semibold" disabled={loading} onClick={startInterviewFlow}>
+                  {loading ? "Loading..." : "Start Interview"}
+                </Button>
               </CardContent>
             </Card>
           </motion.div>

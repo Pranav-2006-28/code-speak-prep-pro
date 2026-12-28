@@ -43,7 +43,7 @@ const Hero = () => {
           transition={{ duration: 0.7, delay: 0.1 }}
           className="text-5xl md:text-7xl lg:text-8xl font-black text-foreground mb-6 tracking-tight leading-[0.95]"
         >
-          Interview<span className="gradient-text-brand">Verse</span>
+          Interview<span className="gradient-text-brand">Ace</span>
         </motion.h1>
 
         <motion.p

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import Navbar from "@/components/Navbar";
@@ -9,7 +9,7 @@ import {
   Accordion, AccordionContent, AccordionItem, AccordionTrigger,
 } from "@/components/ui/accordion";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { ArrowLeft, Brain, Mic, Trash2, History as HistoryIcon } from "lucide-react";
+import { ArrowLeft, Brain, Mic, Trash2, History as HistoryIcon, Loader2 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { InterviewsAPI } from "@/lib/api/interviews";
 import { useToast } from "@/hooks/use-toast";
@@ -35,7 +35,7 @@ function SessionCard({ s, onDelete }: { s: InterviewSession; onDelete: (id: stri
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-lg gradient-brand flex items-center justify-center">
-              <Icon className="h-5 w-5" />
+              <Icon className="h-5 w-5 text-white" />
             </div>
             <div>
               <CardTitle className="text-base capitalize">
@@ -52,18 +52,20 @@ function SessionCard({ s, onDelete }: { s: InterviewSession; onDelete: (id: stri
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-          {Object.entries(s.scores).map(([k, v]) => (
-            <div key={k} className="rounded-lg border border-border p-2 text-center">
-              <div className="text-[10px] uppercase text-muted-foreground truncate">{k}</div>
-              <div className={`text-sm font-bold ${scoreColor(v as number)}`}>{v as number}</div>
-            </div>
-          ))}
+          {Object.entries(s.scores ?? {})
+            .filter(([, v]) => typeof v === "number")
+            .map(([k, v]) => (
+              <div key={k} className="rounded-lg border border-border p-2 text-center">
+                <div className="text-[10px] uppercase text-muted-foreground truncate">{k}</div>
+                <div className={`text-sm font-bold ${scoreColor(v as number)}`}>{v as number}</div>
+              </div>
+            ))}
         </div>
 
         <Accordion type="single" collapsible>
           <AccordionItem value="qs" className="border-border">
             <AccordionTrigger className="text-sm">
-              View {s.questions.length} question{s.questions.length === 1 ? "" : "s"} & AI feedback
+              View {s.questions.length} question{s.questions.length === 1 ? "" : "s"} &amp; feedback
             </AccordionTrigger>
             <AccordionContent>
               <div className="space-y-3">
@@ -74,7 +76,7 @@ function SessionCard({ s, onDelete }: { s: InterviewSession; onDelete: (id: stri
                         <Badge variant="outline" className="shrink-0">Q{i + 1}</Badge>
                         <p className="text-sm font-medium">{q.question}</p>
                       </div>
-                      <Badge className="gradient-brand border-0 shrink-0">{q.score}</Badge>
+                      <Badge className="gradient-brand border-0 text-white shrink-0">{q.score}</Badge>
                     </div>
                     {q.answer && (
                       <div className="mt-2">
@@ -84,7 +86,7 @@ function SessionCard({ s, onDelete }: { s: InterviewSession; onDelete: (id: stri
                     )}
                     {q.feedback && (
                       <div className="mt-2">
-                        <div className="text-[10px] uppercase text-muted-foreground mb-1">AI feedback</div>
+                        <div className="text-[10px] uppercase text-muted-foreground mb-1">Feedback</div>
                         <div className="text-xs bg-primary/5 border border-primary/20 rounded p-2">{q.feedback}</div>
                       </div>
                     )}
@@ -108,24 +110,60 @@ function SessionCard({ s, onDelete }: { s: InterviewSession; onDelete: (id: stri
 export default function History() {
   const { user } = useAuth();
   const { toast } = useToast();
-  const [version, setVersion] = useState(0);
+  const [sessions, setSessions] = useState<InterviewSession[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const sessions = useMemo(
-    () => (user ? InterviewsAPI.listByUser(user._id) : []),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [user, version],
-  );
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    setLoading(true);
+    setError(null);
+    InterviewsAPI.listByUser(user._id)
+      .then((data) => {
+        if (active) setSessions(Array.isArray(data) ? data : []);
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : "Failed to load history");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [user]);
 
   const hr = sessions.filter((s) => s.type === "hr");
   const tech = sessions.filter((s) => s.type === "technical");
 
-  const del = (id: string) => {
-    InterviewsAPI.remove(id);
-    setVersion((v) => v + 1);
-    toast({ title: "Session deleted" });
+  const del = async (id: string) => {
+    try {
+      await InterviewsAPI.remove(id);
+      setSessions((prev) => prev.filter((s) => s._id !== id));
+      toast({ title: "Session deleted" });
+    } catch (err) {
+      toast({
+        title: "Delete failed",
+        description: err instanceof Error ? err.message : "Could not delete session",
+        variant: "destructive",
+      });
+    }
   };
 
   const renderList = (list: InterviewSession[]) => {
+    if (loading) {
+      return (
+        <div className="flex items-center justify-center py-16">
+          <Loader2 className="h-6 w-6 animate-spin text-primary" />
+        </div>
+      );
+    }
+    if (error) {
+      return (
+        <div className="text-center py-16 text-destructive text-sm">
+          {error}
+        </div>
+      );
+    }
     if (list.length === 0) {
       return (
         <div className="text-center py-16 text-muted-foreground text-sm">
@@ -148,7 +186,7 @@ export default function History() {
           <div className="flex items-center gap-3">
             <Link to="/dashboard"><Button variant="ghost" size="sm"><ArrowLeft className="h-4 w-4 mr-1" />Dashboard</Button></Link>
             <div className="flex items-center gap-2">
-              <div className="w-8 h-8 gradient-brand rounded-lg flex items-center justify-center"><HistoryIcon className="h-4 w-4" /></div>
+              <div className="w-8 h-8 gradient-brand rounded-lg flex items-center justify-center"><HistoryIcon className="h-4 w-4 text-white" /></div>
               <span className="font-bold">Interview History</span>
             </div>
           </div>

@@ -1,7 +1,7 @@
 import type { AuthSession, User } from "@/types";
 import { api, REFRESH_KEY, TOKEN_KEY, USE_MOCK } from "./client";
 
-// ---------- Mock backing store (localStorage) ----------
+// ---------- Mock backing store (explicit demo mode only) ----------
 const USERS_KEY = "iv_mock_users";
 const RESET_KEY = "iv_mock_reset_tokens";
 
@@ -29,7 +29,6 @@ function toSession(u: StoredUser): AuthSession {
   };
 }
 
-// ---------- Public API ----------
 export interface RegisterPayload {
   name: string;
   email: string;
@@ -62,7 +61,7 @@ export async function register(payload: RegisterPayload): Promise<AuthSession> {
     graduationYear: payload.graduationYear,
     targetRole: payload.targetRole,
     targetCompany: payload.targetCompany,
-    role: users.length === 0 ? "admin" : "user", // first user becomes admin
+    role: users.length === 0 ? "admin" : "user",
     createdAt: now,
     updatedAt: now,
   };
@@ -99,6 +98,8 @@ export async function loginWithGoogle(idToken: string): Promise<AuthSession> {
 
 export async function me(): Promise<User | null> {
   if (!USE_MOCK) {
+    const token = localStorage.getItem(TOKEN_KEY);
+    if (!token) return null;
     try {
       const { data } = await api.get<User>("/auth/me");
       return data;
@@ -135,6 +136,25 @@ export async function updateProfile(patch: Partial<User>): Promise<User> {
   return rest;
 }
 
+export async function changePassword(currentPassword: string, newPassword: string): Promise<AuthSession> {
+  if (!USE_MOCK) {
+    const { data } = await api.post<AuthSession>("/auth/change-password", { currentPassword, newPassword });
+    persist(data);
+    return data;
+  }
+  throw new Error("Password change requires the backend to be connected.");
+}
+
+export async function deleteAccount(password?: string): Promise<void> {
+  if (!USE_MOCK) {
+    await api.delete("/auth/account", { data: { password } });
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(REFRESH_KEY);
+    return;
+  }
+  throw new Error("Account deletion requires the backend to be connected.");
+}
+
 export async function forgotPassword(email: string): Promise<{ resetToken?: string }> {
   if (!USE_MOCK) {
     await api.post("/auth/forgot-password", { email });
@@ -146,7 +166,7 @@ export async function forgotPassword(email: string): Promise<{ resetToken?: stri
   const map = JSON.parse(localStorage.getItem(RESET_KEY) ?? "{}");
   map[token] = user._id;
   localStorage.setItem(RESET_KEY, JSON.stringify(map));
-  return { resetToken: token }; // surfaced to UI for demo
+  return { resetToken: token };
 }
 
 export async function resetPassword(token: string, newPassword: string): Promise<void> {
@@ -167,6 +187,11 @@ export async function resetPassword(token: string, newPassword: string): Promise
 }
 
 export function logout() {
+  const token = localStorage.getItem(TOKEN_KEY);
+  if (!USE_MOCK && token) {
+    // Best-effort server-side refresh token revocation
+    api.post("/auth/logout").catch(() => {});
+  }
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(REFRESH_KEY);
 }

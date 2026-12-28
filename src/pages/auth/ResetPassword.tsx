@@ -10,7 +10,13 @@ import { useToast } from "@/hooks/use-toast";
 import { Loader2 } from "lucide-react";
 
 const schema = z.object({
-  password: z.string().min(6, "At least 6 characters"),
+  password: z
+    .string()
+    .min(8, "Password must be at least 8 characters")
+    .max(128)
+    .regex(/[A-Z]/, "Password must include at least one uppercase letter")
+    .regex(/[a-z]/, "Password must include at least one lowercase letter")
+    .regex(/[0-9]/, "Password must include at least one digit"),
   confirm: z.string(),
 }).refine((d) => d.password === d.confirm, { message: "Passwords don't match", path: ["confirm"] });
 

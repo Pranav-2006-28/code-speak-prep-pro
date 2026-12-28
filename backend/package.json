@@ -1,13 +1,15 @@
 {
-  "name": "interviewverse-backend",
+  "name": "interview-ace-backend",
   "version": "1.0.0",
-  "description": "InterviewVerse AI Backend API",
+  "description": "Interview Ace Backend API",
   "type": "commonjs",
   "scripts": {
     "dev": "nodemon",
     "build": "tsc",
     "start": "node dist/server.js",
-    "seed": "tsx src/scripts/seed.ts"
+    "seed": "tsx src/scripts/seed.ts",
+    "test:e2e": "tsx src/scripts/e2e-test.ts",
+    "test:ai-stress": "tsx src/scripts/stress-test-ai.ts"
   },
   "dependencies": {
     "@google/generative-ai": "^0.21.0",
@@ -17,6 +19,7 @@
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "express-rate-limit": "^8.7.0",
     "google-auth-library": "^9.15.0",
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",

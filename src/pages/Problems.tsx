@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import Navbar from "@/components/Navbar";
 import { Card, CardContent } from "@/components/ui/card";
@@ -8,8 +8,8 @@ import { Button } from "@/components/ui/button";
 import { QuestionsAPI } from "@/lib/api/questions";
 import { SubmissionsAPI } from "@/lib/api/submissions";
 import { useAuth } from "@/contexts/AuthContext";
-import { Check, Search, Code2, Upload } from "lucide-react";
-import type { Difficulty } from "@/types";
+import { Check, Search, Code2, Upload, Loader2 } from "lucide-react";
+import type { Difficulty, DSAQuestion } from "@/types";
 
 const DIFF_COLORS: Record<Difficulty, string> = {
   easy: "bg-emerald-500/10 text-emerald-500 border-emerald-500/30",
@@ -24,18 +24,36 @@ export default function Problems() {
   const [topic, setTopic] = useState<string>("all");
   const [company, setCompany] = useState<string>("all");
 
-  const questions = QuestionsAPI.list();
-  const solved = useMemo(
-    () => new Set(user ? SubmissionsAPI.solvedProblemIds(user._id) : []),
-    [user, questions.length],
-  );
+  const [questions, setQuestions] = useState<DSAQuestion[]>([]);
+  const [solved, setSolved] = useState<Set<string>>(new Set());
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError(null);
+
+    QuestionsAPI.list({ limit: 200 })
+      .then((data) => { if (active) setQuestions(Array.isArray(data) ? data : []); })
+      .catch((err) => { if (active) setError(err instanceof Error ? err.message : "Failed to load questions"); })
+      .finally(() => { if (active) setLoading(false); });
+
+    if (user) {
+      SubmissionsAPI.solvedProblemIds(user._id)
+        .then((ids) => { if (active) setSolved(new Set(ids)); })
+        .catch(() => {});
+    }
+    return () => { active = false; };
+  }, [user]);
+
   const topics = useMemo(
     () => Array.from(new Set(questions.map((x) => x.topic))).sort(),
-    [questions],
+    [questions]
   );
   const allCompanies = useMemo(
-    () => Array.from(new Set(questions.flatMap((x) => x.companyTags))).sort(),
-    [questions],
+    () => Array.from(new Set(questions.flatMap((x) => x.companyTags ?? []))).sort(),
+    [questions]
   );
 
   const sorted = useMemo(() => {
@@ -46,10 +64,12 @@ export default function Problems() {
   const filtered = sorted.filter((x) => {
     if (diff !== "all" && x.difficulty !== diff) return false;
     if (topic !== "all" && x.topic !== topic) return false;
-    if (company !== "all" && !x.companyTags.includes(company)) return false;
+    if (company !== "all" && !(x.companyTags ?? []).includes(company)) return false;
     if (q && !x.title.toLowerCase().includes(q.toLowerCase())) return false;
     return true;
   });
+
+  const hasActiveFilters = diff !== "all" || topic !== "all" || company !== "all" || q.length > 0;
 
   return (
     <div className="min-h-screen bg-background">
@@ -89,6 +109,7 @@ export default function Problems() {
               ))}
             </div>
             <select
+              aria-label="Filter by topic"
               value={topic}
               onChange={(e) => setTopic(e.target.value)}
               className="bg-card border border-border rounded-lg px-3 py-1.5 text-sm text-foreground"
@@ -97,6 +118,7 @@ export default function Problems() {
               {topics.map((t) => <option key={t} value={t}>{t}</option>)}
             </select>
             <select
+              aria-label="Filter by company"
               value={company}
               onChange={(e) => setCompany(e.target.value)}
               className="bg-card border border-border rounded-lg px-3 py-1.5 text-sm text-foreground"
@@ -104,18 +126,37 @@ export default function Problems() {
               <option value="all">All companies</option>
               {allCompanies.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
+            {hasActiveFilters && (
+              <Button variant="ghost" size="sm" onClick={() => { setQ(""); setDiff("all"); setTopic("all"); setCompany("all"); }}>
+                Clear
+              </Button>
+            )}
           </CardContent>
         </Card>
 
-        {filtered.length === 0 ? (
+        {loading ? (
+          <Card className="glass-card border-white/5">
+            <CardContent className="p-12 flex items-center justify-center">
+              <Loader2 className="h-7 w-7 animate-spin text-primary" />
+            </CardContent>
+          </Card>
+        ) : error ? (
+          <Card className="glass-card border-destructive/30">
+            <CardContent className="p-8 text-center text-destructive text-sm">
+              Failed to load problems: {error}
+            </CardContent>
+          </Card>
+        ) : filtered.length === 0 ? (
           <Card className="glass-card border-white/5">
             <CardContent className="p-12 text-center">
               <Code2 className="h-10 w-10 mx-auto text-muted-foreground mb-3" />
-              <h3 className="font-semibold text-foreground mb-1">No problems yet</h3>
+              <h3 className="font-semibold text-foreground mb-1">
+                {questions.length === 0 ? "No problems yet" : "No matching problems"}
+              </h3>
               <p className="text-sm text-muted-foreground mb-4">
                 {questions.length === 0
-                  ? "An admin needs to upload problems to the bank."
-                  : "No problems match your filters."}
+                  ? "Run the seed script or ask an admin to upload problems to the bank."
+                  : "No problems match your current filters."}
               </p>
               {user?.role === "admin" && questions.length === 0 && (
                 <Link to="/admin/questions">
@@ -127,7 +168,7 @@ export default function Problems() {
             </CardContent>
           </Card>
         ) : (
-          <Card className="glass-card border-white/5 overflow-hidden">
+          <Card className="glass-card border-white/5 overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-white/[0.02] text-xs uppercase tracking-wider text-muted-foreground">
                 <tr>
@@ -142,7 +183,9 @@ export default function Problems() {
                 {filtered.map((p) => (
                   <tr key={p._id} className="border-t border-white/5 hover:bg-white/[0.02] transition-colors">
                     <td className="px-4 py-3">
-                      {solved.has(p._id) ? <Check className="h-4 w-4 text-emerald-400" /> : <span className="block w-4 h-4 rounded-full border border-white/10" />}
+                      {solved.has(p._id)
+                        ? <Check className="h-4 w-4 text-emerald-400" aria-label="Solved" />
+                        : <span className="block w-4 h-4 rounded-full border border-white/10" />}
                     </td>
                     <td className="px-4 py-3">
                       <Link to={`/problems/${p.slug}`} className="font-medium text-foreground hover:text-primary">
@@ -155,7 +198,7 @@ export default function Problems() {
                     </td>
                     <td className="px-4 py-3 hidden md:table-cell">
                       <div className="flex flex-wrap gap-1">
-                        {p.companyTags.slice(0, 3).map((c) => (
+                        {(p.companyTags ?? []).slice(0, 3).map((c) => (
                           <Badge key={c} variant="secondary" className="text-[10px]">{c}</Badge>
                         ))}
                       </div>

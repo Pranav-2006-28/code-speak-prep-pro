@@ -1,4 +1,4 @@
-// Heuristic ATS scoring — ported from ResumeATS.tsx
+// Heuristic ATS scoring
 
 const TECH_KEYWORDS = [
   "react", "node", "python", "javascript", "typescript", "java", "c++",
@@ -28,31 +28,50 @@ export interface ATSScoreResult {
   missingKeywords: string[];
 }
 
-export function computeATSScore(text: string, targetRole?: string): ATSScoreResult {
-  const lower = text.toLowerCase();
-  const words = lower.split(/\s+/);
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function containsKeyword(lower: string, kw: string): boolean {
+  // Use boundary matching so "java" doesn't match "javascript", "git" doesn't match "digital", etc.
+  const pattern = new RegExp(`(^|[^a-z0-9])${escapeRegExp(kw)}([^a-z0-9]|$)`, "i");
+  return pattern.test(lower);
+}
+
+export function computeATSScore(text: string, _targetRole?: string): ATSScoreResult {
+  const lower = (text ?? "").toLowerCase();
+
+  if (!lower.trim()) {
+    return {
+      atsScore: 0,
+      formattingScore: 0,
+      keywordScore: 0,
+      projectScore: 0,
+      experienceScore: 0,
+      missingKeywords: TECH_KEYWORDS.slice(0, 10),
+    };
+  }
 
   // Formatting score (0-100): sections present, reasonable length
-  const sectionsFound = SECTION_KEYWORDS.filter((s) => lower.includes(s)).length;
+  const sectionsFound = SECTION_KEYWORDS.filter((s) => containsKeyword(lower, s)).length;
   const formattingScore = Math.min(100, (sectionsFound / SECTION_KEYWORDS.length) * 100 + (text.length > 500 ? 20 : 0));
 
   // Keyword score (0-100)
-  const foundKeywords = TECH_KEYWORDS.filter((kw) => lower.includes(kw));
-  const missingKeywords = TECH_KEYWORDS.filter((kw) => !lower.includes(kw)).slice(0, 10);
-  const keywordScore = Math.min(100, (foundKeywords.length / TECH_KEYWORDS.length) * 100);
+  const foundKeywords = TECH_KEYWORDS.filter((kw) => containsKeyword(lower, kw));
+  const missingKeywords = TECH_KEYWORDS.filter((kw) => !containsKeyword(lower, kw)).slice(0, 10);
+  const keywordScore = Math.min(100, (foundKeywords.length / 12) * 100);
 
   // Experience score: action verbs, quantification
-  const foundVerbs = SOFT_KEYWORDS.filter((v) => lower.includes(v));
-  const hasNumbers = /\d+%|\d+ (users|engineers|systems|projects|months|years)/.test(lower);
-  const experienceScore = Math.min(100, (foundVerbs.length * 8) + (hasNumbers ? 20 : 0));
+  const foundVerbs = SOFT_KEYWORDS.filter((v) => containsKeyword(lower, v));
+  const hasNumbers = /\d+%|\d+\s+(users|engineers|systems|projects|months|years|requests)/.test(lower);
+  const experienceScore = Math.min(100, foundVerbs.length * 10 + (hasNumbers ? 20 : 0));
 
   // Project score: project-specific signals
-  const hasGithub = lower.includes("github") || lower.includes("gitlab");
-  const hasProjects = lower.includes("project");
+  const hasGithub = containsKeyword(lower, "github") || containsKeyword(lower, "gitlab");
+  const hasProjects = containsKeyword(lower, "projects") || containsKeyword(lower, "project");
   const hasLiveUrl = /https?:\/\//.test(lower);
   const projectScore = Math.min(100, (hasProjects ? 40 : 0) + (hasGithub ? 30 : 0) + (hasLiveUrl ? 30 : 0));
 
-  // Weighted ATS score
   const atsScore = Math.round(
     formattingScore * 0.25 +
     keywordScore * 0.35 +
@@ -61,7 +80,7 @@ export function computeATSScore(text: string, targetRole?: string): ATSScoreResu
   );
 
   return {
-    atsScore: Math.min(100, atsScore),
+    atsScore: Math.min(100, Math.max(0, atsScore)),
     formattingScore: Math.round(formattingScore),
     keywordScore: Math.round(keywordScore),
     projectScore: Math.round(projectScore),

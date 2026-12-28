@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import Navbar from "@/components/Navbar";
 import { useAuth } from "@/contexts/AuthContext";
@@ -11,7 +11,7 @@ import { updateProfile } from "@/lib/api/auth";
 import { useToast } from "@/hooks/use-toast";
 import { Loader2, Save, Trophy, Code2, FileText, Mic, Award, Flame, Target, X, Plus, Brain } from "lucide-react";
 import { computeStats, computeBadges } from "@/lib/badges";
-import { computeReadiness } from "@/lib/api/readiness";
+import { ReadinessAPI } from "@/lib/api/readiness";
 
 const POPULAR_COMPANIES = ["Google","Amazon","Microsoft","Meta","Apple","Netflix","Adobe","Uber","Flipkart","Atlassian","Stripe","Airbnb","Salesforce","Oracle","Nvidia","OpenAI","Anthropic","LinkedIn","Snap","Twilio"];
 
@@ -32,9 +32,17 @@ export default function Profile() {
   );
   const [companyInput, setCompanyInput] = useState("");
 
-  const stats = useMemo(() => (user ? computeStats(user._id) : null), [user]);
-  const badges = useMemo(() => (user ? computeBadges(user._id) : []), [user]);
-  const readiness = useMemo(() => (user ? computeReadiness(user._id) : null), [user]);
+  const [stats, setStats] = useState<any>(null);
+  const [badges, setBadges] = useState<any[]>([]);
+  const [readiness, setReadiness] = useState<any>(null);
+
+  useEffect(() => {
+    if (user) {
+      computeStats(user._id).then(setStats).catch(console.error);
+      computeBadges(user._id).then(setBadges).catch(console.error);
+      ReadinessAPI.getStats().then(setReadiness).catch(console.error);
+    }
+  }, [user]);
 
   function update<K extends keyof typeof form>(k: K, v: string) {
     setForm((f) => ({ ...f, [k]: v }));

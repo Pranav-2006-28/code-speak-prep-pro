@@ -1,10 +1,12 @@
 import { Response, NextFunction } from "express";
+import mongoose from "mongoose";
 import { InterviewSession } from "../models/InterviewSession";
 import { DailyActivity } from "../models/DailyActivity";
-import { scoreInterviewAnswer } from "../services/gemini";
+import { scoreInterviewAnswer, scoreAudioBuffer } from "../services/gemini";
+import { cloudinary, isCloudinaryConfigured } from "../config/cloudinary";
+import { isGeminiConfigured } from "../config/env";
 import { AuthRequest } from "../middleware/auth";
 
-// ── HR Question Bank (25 questions) ─────────────────────────────────────────
 const HR_QUESTIONS = [
   "Tell me about yourself.",
   "What are your greatest strengths?",
@@ -33,7 +35,6 @@ const HR_QUESTIONS = [
   "What makes you unique compared to other candidates?",
 ];
 
-// ── Technical Question Banks by Role ─────────────────────────────────────────
 const TECHNICAL_QUESTIONS: Record<string, string[]> = {
   frontend: [
     "Explain the difference between var, let, and const in JavaScript.",
@@ -105,9 +106,22 @@ const TECHNICAL_QUESTIONS: Record<string, string[]> = {
   ],
 };
 
+function resolveRoleKey(role?: string): string {
+  if (!role) return "default";
+  const r = role.toLowerCase();
+  if (r.includes("front")) return "frontend";
+  if (r.includes("back")) return "backend";
+  if (r.includes("full")) return "fullstack";
+  return TECHNICAL_QUESTIONS[r] ? r : "default";
+}
+
 function pickRandom<T>(arr: T[], n: number): T[] {
-  const shuffled = [...arr].sort(() => Math.random() - 0.5);
-  return shuffled.slice(0, n);
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy.slice(0, n);
 }
 
 export async function startHRInterview(_req: AuthRequest, res: Response, next: NextFunction) {
@@ -121,10 +135,11 @@ export async function startHRInterview(_req: AuthRequest, res: Response, next: N
 
 export async function startTechnicalInterview(req: AuthRequest, res: Response, next: NextFunction) {
   try {
-    const role = (req.query.role as string) ?? "default";
-    const bank = TECHNICAL_QUESTIONS[role] ?? TECHNICAL_QUESTIONS.default;
+    const roleLabel = (req.query.role as string) ?? "General";
+    const roleKey = resolveRoleKey(roleLabel);
+    const bank = TECHNICAL_QUESTIONS[roleKey] ?? TECHNICAL_QUESTIONS.default;
     const questions = pickRandom(bank, 5);
-    return res.json({ questions, type: "technical", role });
+    return res.json({ questions, type: "technical", role: roleLabel, bankKey: roleKey });
   } catch (err) {
     next(err);
   }
@@ -132,16 +147,84 @@ export async function startTechnicalInterview(req: AuthRequest, res: Response, n
 
 export async function submitAnswer(req: AuthRequest, res: Response, next: NextFunction) {
   try {
-    const { question, answer, type = "hr" } = req.body;
-    if (!question || !answer) {
-      return res.status(400).json({ message: "question and answer are required" });
+    const question = req.body?.question;
+    const answer = typeof req.body?.answer === "string" ? req.body.answer : "";
+    const type = req.body?.type ?? "hr";
+    const audioFile = req.file;
+
+    if (!question || typeof question !== "string" || question.trim().length < 3) {
+      return res.status(400).json({ message: "A valid question is required" });
+    }
+    if (!["hr", "technical"].includes(type)) {
+      return res.status(400).json({ message: "type must be 'hr' or 'technical'" });
+    }
+    if (!answer.trim() && !audioFile) {
+      return res.status(400).json({ message: "answer or audio is required" });
     }
 
-    // Check if audio was uploaded
-    const audioUrl = (req.file as any)?.secure_url ?? (req.file as any)?.path ?? "";
+    let audioUrl = "";
 
+    if (audioFile) {
+      if (audioFile.buffer.length < 1024) {
+        if (answer.trim().length > 5) {
+          const textRes = await scoreInterviewAnswer(question, answer, type as "hr" | "technical");
+          return res.json({ ...textRes, transcript: answer, audioUrl });
+        }
+        return res.status(400).json({
+          message: "Your audio recording appears to be empty or silent. Please try again or type your answer instead.",
+        });
+      }
+
+      // Optional archive to Cloudinary (non-fatal if unconfigured)
+      if (isCloudinaryConfigured()) {
+        try {
+          const uploadResult = await new Promise<any>((resolve, reject) => {
+            const stream = cloudinary.v2.uploader.upload_stream(
+              { folder: "interview-ace/audio", resource_type: "video" },
+              (err, result) => (err ? reject(err) : resolve(result))
+            );
+            stream.end(audioFile.buffer);
+          });
+          audioUrl = uploadResult?.secure_url ?? "";
+        } catch (uploadErr: any) {
+          console.warn("Audio Cloudinary upload failed (continuing with direct transcription):", uploadErr.message);
+        }
+      }
+
+      if (!isGeminiConfigured()) {
+        return res.status(503).json({
+          message: "Voice transcription requires GEMINI_API_KEY to be configured on the server. Please use the typed answer option or configure Gemini AI.",
+          audioUrl,
+        });
+      }
+
+      try {
+        const result = await scoreAudioBuffer(
+          question,
+          audioFile.buffer,
+          audioFile.mimetype || "audio/webm",
+          type as "hr" | "technical"
+        );
+        return res.json({ ...result, score: Math.max(0, Math.min(100, result.score)), audioUrl });
+      } catch (audioErr: any) {
+        console.error("Audio scoring failed:", audioErr.message);
+        if (answer.trim().length > 5) {
+          const fallback = await scoreInterviewAnswer(question, answer, type as "hr" | "technical");
+          return res.json({ ...fallback, transcript: answer, audioUrl });
+        }
+        return res.status(502).json({
+          message: "Could not transcribe/score audio recording via AI. Please try recording again or type your answer.",
+          audioUrl,
+        });
+      }
+    }
+
+    // Text-only answer
+    if (answer.trim().length < 5) {
+      return res.status(400).json({ message: "Please provide a more detailed answer (at least a few words)." });
+    }
     const result = await scoreInterviewAnswer(question, answer, type as "hr" | "technical");
-    return res.json({ ...result, audioUrl });
+    return res.json({ ...result, score: Math.max(0, Math.min(100, result.score)), transcript: answer, audioUrl });
   } catch (err) {
     next(err);
   }
@@ -149,41 +232,44 @@ export async function submitAnswer(req: AuthRequest, res: Response, next: NextFu
 
 export async function finishInterview(req: AuthRequest, res: Response, next: NextFunction) {
   try {
-    const { type, role, questions: qs, durationMinutes } = req.body;
-    if (!type || !qs?.length) {
-      return res.status(400).json({ message: "type and questions are required" });
-    }
+    const { type, role, questions: qs, durationMinutes } = req.body ?? {};
 
-    // Aggregate scores
-    const scores = {
-      confidence: 0,
-      communication: 0,
-      grammar: 0,
-      vocabulary: 0,
-      professionalism: 0,
-      technical: type === "technical" ? 0 : undefined,
-    };
-    let scoreTotal = 0;
-    for (const q of qs) {
-      scoreTotal += q.score ?? 0;
-      scores.confidence += Math.min(100, (q.score ?? 0) + 5);
-      scores.communication += q.score ?? 0;
-      scores.grammar += Math.min(100, (q.score ?? 0) + 8);
-      scores.vocabulary += Math.min(100, (q.score ?? 0) + 3);
-      scores.professionalism += Math.min(100, (q.score ?? 0) + 10);
-      if (type === "technical" && scores.technical !== undefined) {
-        scores.technical += q.score ?? 0;
+    if (!type || !["hr", "technical", "gd"].includes(type)) {
+      return res.status(400).json({ message: "type must be 'hr', 'technical', or 'gd'" });
+    }
+    if (!Array.isArray(qs) || qs.length === 0 || qs.length > 10) {
+      return res.status(400).json({ message: "questions must be an array of 1-10 items" });
+    }
+    for (let i = 0; i < qs.length; i++) {
+      if (typeof qs[i]?.score !== "number") {
+        return res.status(400).json({ message: `questions[${i}].score must be a number` });
       }
     }
-    const n = qs.length;
-    scores.confidence = Math.round(scores.confidence / n);
-    scores.communication = Math.round(scores.communication / n);
-    scores.grammar = Math.round(scores.grammar / n);
-    scores.vocabulary = Math.round(scores.vocabulary / n);
-    scores.professionalism = Math.round(scores.professionalism / n);
-    if (scores.technical !== undefined) scores.technical = Math.round(scores.technical / n);
 
-    const overallScore = Math.round(scoreTotal / n);
+    const clamp = (v: number) => Math.max(0, Math.min(100, Math.round(v)));
+    const incomingScores = req.body?.scores;
+    const n = qs.length;
+    const avgQScore = clamp(qs.reduce((acc: number, q: any) => acc + clamp(q.score ?? 0), 0) / n);
+
+    const scores = incomingScores && typeof incomingScores === "object"
+      ? {
+          confidence: clamp(Number(incomingScores.confidence) || avgQScore),
+          communication: clamp(Number(incomingScores.communication) || avgQScore),
+          grammar: clamp(Number(incomingScores.grammar) || avgQScore),
+          vocabulary: clamp(Number(incomingScores.vocabulary) || avgQScore),
+          professionalism: clamp(Number(incomingScores.professionalism) || avgQScore),
+          ...(type === "technical" ? { technical: clamp(Number(incomingScores.technical) || avgQScore) } : {}),
+        }
+      : {
+          confidence: avgQScore,
+          communication: avgQScore,
+          grammar: avgQScore,
+          vocabulary: avgQScore,
+          professionalism: avgQScore,
+          ...(type === "technical" ? { technical: avgQScore } : {}),
+        };
+
+    const overallScore = avgQScore;
 
     const session = await InterviewSession.create({
       userId: req.user!.userId,
@@ -192,14 +278,13 @@ export async function finishInterview(req: AuthRequest, res: Response, next: Nex
       questions: qs,
       scores,
       overallScore,
-      durationMinutes: durationMinutes ?? 0,
+      durationMinutes: Math.max(0, Number(durationMinutes) || 0),
     });
 
-    // Update daily activity
     const today = new Date().toISOString().split("T")[0];
     await DailyActivity.findOneAndUpdate(
       { userId: req.user!.userId, date: today },
-      { $inc: { interviewMinutes: durationMinutes ?? 15 } },
+      { $inc: { interviewMinutes: Math.max(1, Number(durationMinutes) || 15) } },
       { upsert: true }
     );
 
@@ -213,10 +298,26 @@ export async function getMyInterviews(req: AuthRequest, res: Response, next: Nex
   try {
     const { type } = req.query;
     const query: Record<string, any> = { userId: req.user!.userId };
-    if (type) query.type = type;
+    if (type && ["hr", "technical", "gd"].includes(type as string)) query.type = type;
 
-    const sessions = await InterviewSession.find(query).sort({ createdAt: -1 }).limit(20);
+    const sessions = await InterviewSession.find(query).sort({ createdAt: -1 }).limit(50);
     return res.json(sessions);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function deleteInterview(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: "Invalid interview session ID" });
+    }
+    const deleted = await InterviewSession.findOneAndDelete({
+      _id: req.params.id,
+      userId: req.user!.userId,
+    });
+    if (!deleted) return res.status(404).json({ message: "Interview session not found" });
+    return res.json({ message: "Interview session deleted", _id: deleted._id });
   } catch (err) {
     next(err);
   }

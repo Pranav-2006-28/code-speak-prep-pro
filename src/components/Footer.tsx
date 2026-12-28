@@ -9,9 +9,9 @@ const Footer = () => {
             <div className="w-8 h-8 gradient-primary rounded-lg flex items-center justify-center">
               <Code2 className="h-5 w-5 text-white" />
             </div>
-            <span className="text-xl font-bold text-white">InterviewAce</span>
+            <span className="text-xl font-bold text-white">Interview Ace</span>
           </div>
-          <p className="text-sm">&copy; 2024 InterviewAce. AI-Powered Interview Preparation.</p>
+          <p className="text-sm">&copy; {new Date().getFullYear()} Interview Ace. AI-Powered Interview Preparation.</p>
         </div>
       </div>
     </footer>

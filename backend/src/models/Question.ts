@@ -71,5 +71,7 @@ const questionSchema = new Schema<IQuestion>(
 
 questionSchema.index({ topic: 1, difficulty: 1 });
 questionSchema.index({ companyTags: 1 });
+questionSchema.index({ title: "text" }); // Text index for similarity searches
+questionSchema.index({ topic: 1, title: 1 }); // Fast lookups during AI dedup
 
 export const Question = mongoose.model<IQuestion>("Question", questionSchema);

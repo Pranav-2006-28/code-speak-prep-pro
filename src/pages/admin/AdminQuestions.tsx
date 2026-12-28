@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, useEffect } from "react";
 import { Navigate } from "react-router-dom";
 import Navbar from "@/components/Navbar";
 import { Card, CardContent } from "@/components/ui/card";
@@ -38,42 +38,62 @@ export default function AdminQuestions() {
   const { user } = useAuth();
   const { toast } = useToast();
   const [json, setJson] = useState("");
-  const [questions, setQuestions] = useState(QuestionsAPI.list());
-  const [tab, setTab] = useState<"list" | "import" | "sheet">("list");
+  const [questions, setQuestions] = useState<any[]>([]);
+  const [tab, setTab] = useState<"list" | "import" | "sheet" | "pdf">("list");
   const fileRef = useRef<HTMLInputElement>(null);
+  const pdfRef = useRef<HTMLInputElement>(null);
+  const [pdfUploading, setPdfUploading] = useState(false);
+
+  useEffect(() => {
+    QuestionsAPI.list().then(setQuestions).catch(() => {});
+  }, []);
 
   if (!user) return <Navigate to="/login" replace />;
   if (user.role !== "admin") return <Navigate to="/dashboard" replace />;
 
-  function refresh() { setQuestions(QuestionsAPI.list()); }
+  function refresh() { QuestionsAPI.list().then(setQuestions).catch(() => {}); }
 
-  function handleImport() {
+  async function handleImport() {
     let parsed: unknown;
     try { parsed = JSON.parse(json); }
     catch (e) {
       toast({ title: "Invalid JSON", description: (e as Error).message, variant: "destructive" });
       return;
     }
-    const { inserted, errors } = QuestionsAPI.bulkImport(parsed);
-    if (errors.length) toast({ title: `Imported ${inserted}, ${errors.length} errors`, description: errors.slice(0, 3).join(" · "), variant: "destructive" });
-    else toast({ title: `Imported ${inserted} question(s)` });
-    setJson("");
-    setTab("list");
-    refresh();
+    try {
+      const { inserted, errors } = await QuestionsAPI.bulkImport(parsed);
+      if (errors.length) toast({ title: `Imported ${inserted}, ${errors.length} errors`, description: errors.slice(0, 3).join(" · "), variant: "destructive" });
+      else toast({ title: `Imported ${inserted} question(s)` });
+      setJson("");
+      setTab("list");
+      refresh();
+    } catch (err: any) {
+      toast({ title: "Import failed", description: err.message, variant: "destructive" });
+    }
   }
 
-  function exportAll() {
-    const blob = new Blob([JSON.stringify(QuestionsAPI.list(), null, 2)], { type: "application/json" });
+  async function exportAll() {
+    const list = await QuestionsAPI.list();
+    const blob = new Blob([JSON.stringify(list, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
-    a.href = url; a.download = "interviewverse-questions.json"; a.click();
+    a.href = url; a.download = "interview-ace-questions.json"; a.click();
     URL.revokeObjectURL(url);
   }
 
-  function deleteOne(id: string) {
+  async function deleteOne(id: string) {
     if (!confirm("Delete this question?")) return;
-    QuestionsAPI.remove(id);
-    refresh();
+    try {
+      await QuestionsAPI.remove(id);
+      toast({ title: "Question deleted" });
+      refresh();
+    } catch (err) {
+      toast({
+        title: "Delete failed",
+        description: err instanceof Error ? err.message : "Could not delete question",
+        variant: "destructive",
+      });
+    }
   }
 
   function splitList(s: unknown): string[] {
@@ -132,13 +152,14 @@ export default function AdminQuestions() {
           toast({ title: "No valid rows", description: "Sheet needs at least a 'title' column.", variant: "destructive" });
           return;
         }
-        const { inserted, errors } = QuestionsAPI.bulkImport(rows as unknown);
-        toast({
-          title: `Imported ${inserted} question(s)`,
-          description: errors.length ? `${errors.length} rows skipped` : `From ${file.name}`,
-        });
-        setTab("list");
-        refresh();
+        QuestionsAPI.bulkImport(rows as unknown).then(({ inserted, errors }) => {
+          toast({
+            title: `Imported ${inserted} question(s)`,
+            description: errors.length ? `${errors.length} rows skipped` : `From ${file.name}`,
+          });
+          setTab("list");
+          refresh();
+        }).catch(err => toast({ title: "Import failed", description: err.message, variant: "destructive" }));
       },
       error: (err) => toast({ title: "Parse error", description: err.message, variant: "destructive" }),
     });
@@ -163,13 +184,15 @@ export default function AdminQuestions() {
           </div>
         </div>
 
-        <div className="flex gap-1 border-b border-white/5">
-          {(["list", "sheet", "import"] as const).map((t) => (
+        <div className="flex gap-1 border-b border-white/5 overflow-x-auto">
+          {(["list", "sheet", "pdf", "import"] as const).map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
-              className={`px-4 py-2 text-sm capitalize ${tab === t ? "border-b-2 border-primary text-foreground" : "text-muted-foreground"}`}
-            >{t === "list" ? "Existing" : t === "sheet" ? "Upload Sheet (CSV)" : "Import JSON"}</button>
+              className={`px-4 py-2 text-sm capitalize whitespace-nowrap ${tab === t ? "border-b-2 border-primary text-foreground" : "text-muted-foreground"}`}
+            >
+              {t === "list" ? "Existing" : t === "sheet" ? "Upload Sheet (CSV)" : t === "pdf" ? "Upload PDF (AI)" : "Import JSON"}
+            </button>
           ))}
         </div>
 
@@ -178,7 +201,7 @@ export default function AdminQuestions() {
             <CardContent className="p-0">
               {questions.length === 0 ? (
                 <div className="p-8 text-center text-muted-foreground text-sm">
-                  No questions yet. Switch to <strong>Import / add</strong> to upload some.
+                  No questions yet. Switch to <strong>Import JSON</strong>, <strong>Upload Sheet (CSV)</strong>, or <strong>Upload PDF (AI)</strong> to add some.
                 </div>
               ) : (
                 <table className="w-full text-sm">
@@ -197,7 +220,7 @@ export default function AdminQuestions() {
                         <td className="px-4 py-3 font-medium text-foreground">{q.title}</td>
                         <td className="px-4 py-3 text-muted-foreground">{q.topic}</td>
                         <td className="px-4 py-3"><Badge variant="outline" className="capitalize text-xs">{q.difficulty}</Badge></td>
-                        <td className="px-4 py-3 text-muted-foreground">{q.testCases.length}</td>
+                        <td className="px-4 py-3 text-muted-foreground">{q.testCaseCount ?? q.testCases?.length ?? 0}</td>
                         <td className="px-4 py-3 text-right">
                           <Button size="sm" variant="ghost" onClick={() => deleteOne(q._id)}>
                             <Trash2 className="h-4 w-4 text-rose-400" />
@@ -251,6 +274,56 @@ export default function AdminQuestions() {
               <div className="text-xs text-muted-foreground">
                 <p className="font-medium text-foreground mb-1">Example row:</p>
                 <pre className="bg-muted/30 rounded p-2 overflow-x-auto">title,difficulty,topic,companies{"\n"}Two Sum,easy,arrays,"Google,Amazon"</pre>
+              </div>
+            </CardContent>
+          </Card>
+        ) : tab === "pdf" ? (
+          <Card className="glass-card border-white/5">
+            <CardContent className="p-6 space-y-4">
+              <div>
+                <Label className="text-sm text-foreground">Extract DSA Questions from PDF (AI)</Label>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Requires <code>GEMINI_API_KEY</code> on the backend. Uploaded PDFs are parsed into structured questions and deduplicated by slug.
+                </p>
+              </div>
+              <div
+                onClick={() => !pdfUploading && pdfRef.current?.click()}
+                className="border-2 border-dashed border-border rounded-xl p-10 text-center cursor-pointer hover:border-primary/50 transition-colors"
+              >
+                <Upload className="h-10 w-10 mx-auto text-muted-foreground mb-3" />
+                <p className="text-sm text-foreground font-medium">
+                  {pdfUploading ? "Extracting questions with Gemini AI..." : "Click to choose a PDF file"}
+                </p>
+                <p className="text-xs text-muted-foreground mt-1">Max 10MB</p>
+                <input
+                  ref={pdfRef}
+                  type="file"
+                  accept=".pdf,application/pdf"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    if (!f) return;
+                    setPdfUploading(true);
+                    try {
+                      const res = await QuestionsAPI.uploadPDF(f);
+                      toast({
+                        title: `Imported ${res.inserted} question(s)`,
+                        description: `${res.skipped ?? 0} skipped · ${res.errors.length} error(s)`,
+                      });
+                      setTab("list");
+                      refresh();
+                    } catch (err) {
+                      toast({
+                        title: "PDF Import failed",
+                        description: err instanceof Error ? err.message : "Server error",
+                        variant: "destructive",
+                      });
+                    } finally {
+                      setPdfUploading(false);
+                    }
+                  }}
+                />
               </div>
             </CardContent>
           </Card>

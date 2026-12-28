@@ -1,74 +1,40 @@
 import multer from "multer";
-import { CloudinaryStorage } from "multer-storage-cloudinary";
-import { cloudinary } from "../config/cloudinary";
 
-// Resume storage (PDF → raw resource type)
-const resumeStorage = new CloudinaryStorage({
-  cloudinary: cloudinary.v2,
-  params: {
-    folder: "interviewverse/resumes",
-    resource_type: "raw",
-    allowed_formats: ["pdf"],
-  } as any,
-});
+// Memory storage keeps uploads reliable even when Cloudinary isn't configured.
+// Controllers handle streaming validated buffers to Cloudinary when configured.
 
-// Audio storage (WebM → video resource type)
-const audioStorage = new CloudinaryStorage({
-  cloudinary: cloudinary.v2,
-  params: {
-    folder: "interviewverse/audio",
-    resource_type: "video",
-  } as any,
-});
-
-// Profile photo storage
-const photoStorage = new CloudinaryStorage({
-  cloudinary: cloudinary.v2,
-  params: {
-    folder: "interviewverse/avatars",
-    resource_type: "image",
-    transformation: [{ width: 400, height: 400, crop: "fill" }],
-  } as any,
-});
-
-export const uploadResume = multer({
-  storage: resumeStorage,
+export const uploadPdfMemory = multer({
+  storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 }, // 10MB
   fileFilter(_req, file, cb) {
-    if (file.mimetype === "application/pdf") {
+    if (file.mimetype === "application/pdf" || file.originalname.toLowerCase().endsWith(".pdf")) {
       cb(null, true);
     } else {
-      cb(new Error("Only PDF files are allowed for resumes"));
+      cb(new Error("Only PDF files are allowed"));
     }
   },
 });
 
-export const uploadAudio = multer({
-  storage: audioStorage,
+export const uploadAudioMemory = multer({
+  storage: multer.memoryStorage(),
   limits: { fileSize: 25 * 1024 * 1024 }, // 25MB
+  fileFilter(_req, file, cb) {
+    if (file.mimetype.startsWith("audio/") || file.mimetype === "video/webm") {
+      cb(null, true);
+    } else {
+      cb(new Error("Only audio files are allowed"));
+    }
+  },
 });
 
-export const uploadPhoto = multer({
-  storage: photoStorage,
+export const uploadPhotoMemory = multer({
+  storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 }, // 5MB
   fileFilter(_req, file, cb) {
     if (file.mimetype.startsWith("image/")) {
       cb(null, true);
     } else {
       cb(new Error("Only image files are allowed"));
-    }
-  },
-});
-
-// For PDF uploaded locally (for pdf-parse then Cloudinary manually)
-export const uploadPdfMemory = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024 },
-  fileFilter(_req, file, cb) {
-    if (file.mimetype === "application/pdf") {
-      cb(null, true);
-    } else {
-      cb(new Error("Only PDF files are allowed"));
     }
   },
 });

@@ -1,5 +1,5 @@
 // ============================================================
-// InterviewVerse AI — Domain types
+// Interview Ace — Domain types
 // These mirror the MongoDB schemas your backend will expose.
 // ============================================================
 
@@ -104,6 +104,7 @@ export interface InterviewSession {
     technical?: number;
   };
   overallScore: number;
+  durationMinutes?: number;
   createdAt: ISODate;
 }
 

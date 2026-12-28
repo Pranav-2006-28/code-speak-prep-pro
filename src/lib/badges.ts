@@ -6,7 +6,7 @@ export interface Badge {
   id: string;
   name: string;
   description: string;
-  icon: string; // emoji
+  icon: string;
   earned: boolean;
   progress?: string;
 }
@@ -22,19 +22,30 @@ export interface UserStats {
   resumeAnalyses: number;
 }
 
-export function computeStats(userId: string): UserStats {
-  const subs = SubmissionsAPI.listByUser(userId);
-  const sessions = InterviewsAPI.listByUser(userId);
-  const resumes = ResumeAPI.listByUser(userId);
+export async function computeStats(userId: string): Promise<UserStats> {
+  const [subs, sessions, resumes] = await Promise.all([
+    SubmissionsAPI.listByUser(userId).catch(() => []),
+    InterviewsAPI.listByUser(userId).catch(() => []),
+    ResumeAPI.listByUser(userId).catch(() => []),
+  ]);
+
+  const safeSubs = Array.isArray(subs) ? subs : [];
+  const safeSessions = Array.isArray(sessions) ? sessions : [];
+  const safeResumes = Array.isArray(resumes) ? resumes : [];
+
   const dates = [
-    ...subs.map((s) => s.createdAt),
-    ...sessions.map((s) => s.createdAt),
-    ...resumes.map((r) => r.createdAt),
-  ].filter(Boolean).map((d) => d.slice(0, 10));
+    ...safeSubs.map((s) => s.createdAt),
+    ...safeSessions.map((s) => s.createdAt),
+    ...safeResumes.map((r) => r.createdAt),
+  ]
+    .filter(Boolean)
+    .map((d) => d.slice(0, 10));
+
   const daySet = new Set(dates);
   const sorted = [...daySet].sort();
-  // streaks
-  let longest = 0, cur = 0, streak = 0;
+  let longest = 0;
+  let cur = 0;
+  let streak = 0;
   const today = new Date().toISOString().slice(0, 10);
   const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
   let prev: string | null = null;
@@ -46,7 +57,6 @@ export function computeStats(userId: string): UserStats {
     longest = Math.max(longest, cur);
     prev = d;
   }
-  // current streak = counting back from today or yesterday
   if (daySet.has(today) || daySet.has(yesterday)) {
     let d = daySet.has(today) ? today : yesterday;
     while (daySet.has(d)) {
@@ -54,20 +64,25 @@ export function computeStats(userId: string): UserStats {
       d = new Date(new Date(d).getTime() - 86400000).toISOString().slice(0, 10);
     }
   }
+
+  const uniqueSolved = new Set(
+    safeSubs.filter((s) => s.verdict === "accepted").map((s) => String(s.problemId))
+  ).size;
+
   return {
     streak,
     longestStreak: longest,
     activeDays: daySet.size,
-    totalSubmissions: subs.length,
-    acceptedSubmissions: subs.filter((s) => s.verdict === "accepted").length,
-    hrSessions: sessions.filter((s) => s.type === "hr").length,
-    techSessions: sessions.filter((s) => s.type === "technical").length,
-    resumeAnalyses: resumes.length,
+    totalSubmissions: safeSubs.length,
+    acceptedSubmissions: uniqueSolved,
+    hrSessions: safeSessions.filter((s) => s.type === "hr").length,
+    techSessions: safeSessions.filter((s) => s.type === "technical").length,
+    resumeAnalyses: safeResumes.length,
   };
 }
 
-export function computeBadges(userId: string): Badge[] {
-  const s = computeStats(userId);
+export async function computeBadges(userId: string): Promise<Badge[]> {
+  const s = await computeStats(userId);
   const defs: Array<Omit<Badge, "earned" | "progress"> & { check: () => boolean; progress?: string }> = [
     { id: "first-blood", name: "First Blood", description: "Solve your first problem", icon: "🩸", check: () => s.acceptedSubmissions >= 1, progress: `${s.acceptedSubmissions}/1` },
     { id: "ten-solved", name: "Getting Serious", description: "Solve 10 problems", icon: "⚡", check: () => s.acceptedSubmissions >= 10, progress: `${s.acceptedSubmissions}/10` },

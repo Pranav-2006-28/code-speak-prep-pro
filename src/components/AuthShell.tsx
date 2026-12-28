@@ -25,7 +25,7 @@ export default function AuthShell({
             <Sparkles className="h-4 w-4 text-white" />
           </div>
           <span className="font-bold text-white">
-            Interview<span className="gradient-text-brand">Verse</span>
+            Interview<span className="gradient-text-brand">Ace</span>
           </span>
         </Link>
       </header>

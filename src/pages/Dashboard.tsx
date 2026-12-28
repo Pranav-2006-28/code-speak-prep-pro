@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { Link } from "react-router-dom";
 import Navbar from "@/components/Navbar";
@@ -6,10 +6,12 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
-import { Code2, FileText, Mic, TrendingUp, Target, Zap, ArrowRight, Trophy, Brain, ListChecks } from "lucide-react";
-import { computeReadiness, computeCompanyReadiness } from "@/lib/api/readiness";
-import { computeStats, computeBadges } from "@/lib/badges";
-import { Flame, Award } from "lucide-react";
+import {
+  Code2, FileText, Mic, TrendingUp, Target, Zap, ArrowRight,
+  Trophy, Brain, ListChecks, Flame, Award,
+} from "lucide-react";
+import { ReadinessAPI, type ReadinessResponse } from "@/lib/api/readiness";
+import { computeStats, computeBadges, type UserStats, type Badge as BadgeType } from "@/lib/badges";
 
 const moduleCards = [
   { to: "/problems", title: "Problem Bank", desc: "Curated DSA problems with verdicts & history.", icon: ListChecks, accent: "from-blue-500 to-cyan-500" },
@@ -19,21 +21,37 @@ const moduleCards = [
   { to: "/tech-interview", title: "Technical Interview", desc: "Role-based questions + AI voice analysis.", icon: Brain, accent: "from-amber-500 to-orange-500" },
 ];
 
-const DEFAULT_COMPANIES = ["Google", "Amazon", "Microsoft", "Meta", "Adobe", "Uber", "Flipkart"];
-
 export default function Dashboard() {
   const { user } = useAuth();
-  const r = useMemo(() => (user ? computeReadiness(user._id) : null), [user]);
-  const userStats = useMemo(() => (user ? computeStats(user._id) : null), [user]);
-  const badges = useMemo(() => (user ? computeBadges(user._id) : []), [user]);
-  const companies = useMemo(() => {
-    const list = user?.targetCompanies?.length ? user.targetCompanies : (user?.targetCompany ? [user.targetCompany] : DEFAULT_COMPANIES);
-    return list;
+  const [r, setR] = useState<ReadinessResponse | null>(null);
+  const [companyScores, setCompanyScores] = useState<{ name: string; score: number }[]>([]);
+  const [userStats, setUserStats] = useState<UserStats | null>(null);
+  const [badges, setBadges] = useState<BadgeType[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    setError(null);
+
+    ReadinessAPI.getStats()
+      .then((data) => { if (active) setR(data); })
+      .catch((err) => { if (active) setError(err instanceof Error ? err.message : "Could not load analytics"); });
+
+    ReadinessAPI.getCompanyScores(user.targetCompanies)
+      .then((data) => { if (active) setCompanyScores(data); })
+      .catch(() => {});
+
+    computeStats(user._id)
+      .then((data) => { if (active) setUserStats(data); })
+      .catch(() => {});
+
+    computeBadges(user._id)
+      .then((data) => { if (active) setBadges(data); })
+      .catch(() => {});
+
+    return () => { active = false; };
   }, [user]);
-  const companyScores = useMemo(
-    () => (user ? companies.map((c) => ({ name: c, score: computeCompanyReadiness(user._id, c) })) : []),
-    [user, r?.updatedAt, companies],
-  );
 
   const stats = [
     { label: "Placement Readiness", value: r?.overall ?? 0, suffix: "%", color: "from-purple-500 to-blue-500", icon: Target },
@@ -41,6 +59,8 @@ export default function Dashboard() {
     { label: "Resume Score", value: r?.resume ?? 0, suffix: "/100", color: "from-emerald-500 to-teal-500", icon: FileText },
     { label: "Interview Score", value: Math.round(((r?.hr ?? 0) + (r?.technical ?? 0)) / 2), suffix: "/100", color: "from-pink-500 to-rose-500", icon: Mic },
   ];
+
+  const byDiff = r?.dsaStats?.byDifficulty ?? { easy: 0, medium: 0, hard: 0 };
 
   return (
     <div className="min-h-screen bg-background">
@@ -77,13 +97,19 @@ export default function Dashboard() {
                   </Badge>
                 )}
                 {user?.targetCompanies?.slice(0, 3).map((c) => (
-                  <Badge key={c} className="gradient-brand border-0">
+                  <Badge key={c} className="gradient-brand border-0 text-white">
                     <Target className="h-3 w-3 mr-1" /> {c}
                   </Badge>
                 ))}
               </div>
             </div>
           </motion.div>
+
+          {error && (
+            <div className="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+              Could not reach the backend API: {error}
+            </div>
+          )}
 
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             {stats.map((s, i) => (
@@ -107,7 +133,7 @@ export default function Dashboard() {
 
           <div>
             <h2 className="text-lg font-semibold text-foreground mb-3">Training modules</h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
               {moduleCards.map((m, i) => (
                 <motion.div key={m.to} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 + i * 0.05 }}>
                   <Link to={m.to}>
@@ -118,7 +144,7 @@ export default function Dashboard() {
                         </div>
                         <h3 className="font-semibold text-foreground mb-1 flex items-center justify-between">
                           {m.title}
-                          <ArrowRight className="h-4 w-4 text-muted-foreground group-hover:translate-x-1 transition-transform" />
+                          <ArrowRight className="h-4 w-4 text-muted-foreground group-hover:translate-x-1 transition-transform shrink-0" />
                         </h3>
                         <p className="text-xs text-muted-foreground leading-relaxed">{m.desc}</p>
                       </CardContent>
@@ -138,34 +164,34 @@ export default function Dashboard() {
                   <Badge variant="outline" className="text-xs ml-auto">{r && r.overall > 0 ? "Live" : "Awaiting data"}</Badge>
                 </div>
                 <p className="text-sm text-muted-foreground mb-4">
-                  As you practice DSA, refine your resume, and complete interviews, your twin will continuously
-                  analyze your readiness, predict outcomes, and recommend what to study next.
+                  As you practice DSA, refine your resume, and complete interviews, your twin continuously
+                  analyzes your readiness and tracks your topic strengths.
                 </p>
                 <div className="grid grid-cols-3 gap-3">
                   {[
                     { icon: TrendingUp, label: "Consistency", value: r ? `${r.consistency}%` : "—" },
-                    { icon: Trophy, label: "Strongest topic", value: r?.dsaStats.strongest ?? "—" },
-                    { icon: Zap, label: "Focus next", value: r?.dsaStats.weakest ?? "—" },
+                    { icon: Trophy, label: "Strongest topic", value: r?.dsaStats?.strongest ?? "—" },
+                    { icon: Zap, label: "Focus next", value: r?.dsaStats?.weakest ?? "—" },
                   ].map((x) => (
                     <div key={x.label} className="rounded-xl bg-white/[0.02] border border-white/5 p-3">
                       <x.icon className="h-4 w-4 text-muted-foreground mb-1" />
                       <div className="text-xs text-muted-foreground">{x.label}</div>
-                      <div className="text-sm font-semibold text-foreground">{x.value}</div>
+                      <div className="text-sm font-semibold text-foreground capitalize">{x.value}</div>
                     </div>
                   ))}
                 </div>
                 {r && (
                   <div className="mt-5 grid grid-cols-3 gap-3 text-center">
                     <div className="rounded-lg bg-emerald-500/5 border border-emerald-500/20 p-2">
-                      <div className="text-xl font-bold text-emerald-400">{r.dsaStats.byDifficulty.easy}</div>
+                      <div className="text-xl font-bold text-emerald-400">{byDiff.easy}</div>
                       <div className="text-[10px] uppercase text-muted-foreground">Easy</div>
                     </div>
                     <div className="rounded-lg bg-amber-500/5 border border-amber-500/20 p-2">
-                      <div className="text-xl font-bold text-amber-400">{r.dsaStats.byDifficulty.medium}</div>
+                      <div className="text-xl font-bold text-amber-400">{byDiff.medium}</div>
                       <div className="text-[10px] uppercase text-muted-foreground">Medium</div>
                     </div>
                     <div className="rounded-lg bg-rose-500/5 border border-rose-500/20 p-2">
-                      <div className="text-xl font-bold text-rose-400">{r.dsaStats.byDifficulty.hard}</div>
+                      <div className="text-xl font-bold text-rose-400">{byDiff.hard}</div>
                       <div className="text-[10px] uppercase text-muted-foreground">Hard</div>
                     </div>
                   </div>
@@ -180,15 +206,19 @@ export default function Dashboard() {
                   <h3 className="font-semibold text-foreground">Company readiness</h3>
                 </div>
                 <div className="space-y-2">
-                  {companyScores.map((c) => (
-                    <div key={c.name} className="space-y-1">
-                      <div className="flex items-center justify-between text-sm">
-                        <span className="text-foreground">{c.name}</span>
-                        <span className="text-xs text-muted-foreground">{c.score}%</span>
+                  {companyScores.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">No company data yet.</p>
+                  ) : (
+                    companyScores.map((c) => (
+                      <div key={c.name} className="space-y-1">
+                        <div className="flex items-center justify-between text-sm">
+                          <span className="text-foreground">{c.name}</span>
+                          <span className="text-xs text-muted-foreground">{c.score}%</span>
+                        </div>
+                        <Progress value={c.score} className="h-1.5" />
                       </div>
-                      <Progress value={c.score} className="h-1.5" />
-                    </div>
-                  ))}
+                    ))
+                  )}
                 </div>
               </CardContent>
             </Card>

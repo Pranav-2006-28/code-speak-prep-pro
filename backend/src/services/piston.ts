@@ -1,17 +1,20 @@
 import axios from "axios";
+import { env } from "../config/env";
 
-const PISTON_URL = "https://emkc.org/api/v2/piston";
+const PISTON_URL = (env.PISTON_URL || "https://emkc.org/api/v2/piston").replace(/\/+$/, "");
 
-const LANGUAGE_MAP: Record<string, { language: string; version: string }> = {
-  javascript: { language: "javascript", version: "18.15.0" },
-  python: { language: "python", version: "3.10.0" },
-  java: { language: "java", version: "15.0.2" },
-  cpp: { language: "c++", version: "10.2.0" },
+const LANGUAGE_MAP: Record<string, { language: string; version: string; filename: string }> = {
+  javascript: { language: "javascript", version: "18.15.0", filename: "main.js" },
+  python: { language: "python", version: "3.10.0", filename: "main.py" },
+  java: { language: "java", version: "15.0.2", filename: "Solution.java" },
+  cpp: { language: "c++", version: "10.2.0", filename: "main.cpp" },
 };
 
 export interface ExecutionResult {
   stdout: string;
   stderr: string;
+  compileStderr: string;
+  compileCode: number | null;
   code: number | null;
   signal: string | null;
 }
@@ -22,23 +25,34 @@ export async function executeCode(
   stdin?: string
 ): Promise<ExecutionResult> {
   const lang = LANGUAGE_MAP[language];
-  if (!lang) throw new Error(`Unsupported language: ${language}`);
+  if (!lang) {
+    const err: any = new Error(`Unsupported language: ${language}`);
+    err.status = 400;
+    throw err;
+  }
 
-  const response = await axios.post(`${PISTON_URL}/execute`, {
-    language: lang.language,
-    version: lang.version,
-    files: [{ name: "main", content: sourceCode }],
-    stdin: stdin ?? "",
-    run_timeout: 10000,
-    compile_timeout: 10000,
-  });
+  const response = await axios.post(
+    `${PISTON_URL}/execute`,
+    {
+      language: lang.language,
+      version: lang.version,
+      files: [{ name: lang.filename, content: sourceCode }],
+      stdin: stdin ?? "",
+      run_timeout: 10000,
+      compile_timeout: 10000,
+    },
+    { timeout: 15000 }
+  );
 
-  const run = response.data.run;
+  const compile = response.data?.compile;
+  const run = response.data?.run ?? {};
   return {
     stdout: run.stdout ?? "",
     stderr: run.stderr ?? "",
-    code: run.code,
-    signal: run.signal,
+    compileStderr: compile?.stderr ?? compile?.output ?? "",
+    compileCode: typeof compile?.code === "number" ? compile.code : null,
+    code: typeof run.code === "number" ? run.code : null,
+    signal: run.signal ?? null,
   };
 }
 
@@ -51,7 +65,13 @@ export async function runTestCases(
   results: { passed: boolean; input: string; expected: string; actual: string; runtimeMs: number }[];
   runtimeMs: number;
 }> {
-  const results = [];
+  if (!testCases.length) {
+    const err: any = new Error("This question has no test cases configured yet.");
+    err.status = 400;
+    throw err;
+  }
+
+  const results: { passed: boolean; input: string; expected: string; actual: string; runtimeMs: number }[] = [];
   let allPassed = true;
   let totalRuntime = 0;
   let finalVerdict: "accepted" | "wrong-answer" | "tle" | "runtime-error" | "compile-error" = "accepted";
@@ -63,6 +83,19 @@ export async function runTestCases(
       const runtimeMs = Date.now() - start;
       totalRuntime += runtimeMs;
 
+      if (result.compileCode !== null && result.compileCode !== 0) {
+        finalVerdict = "compile-error";
+        allPassed = false;
+        results.push({
+          passed: false,
+          input: tc.input,
+          expected: tc.expectedOutput,
+          actual: (result.compileStderr || "Compilation failed").slice(0, 400),
+          runtimeMs,
+        });
+        break; // No point re-compiling for remaining test cases
+      }
+
       if (result.signal === "SIGKILL") {
         finalVerdict = "tle";
         allPassed = false;
@@ -70,15 +103,14 @@ export async function runTestCases(
         continue;
       }
 
-      if (result.code !== 0 || result.stderr) {
-        // Check if it's a compile error or runtime error
+      if (result.code !== 0 || (result.stderr && !result.stdout.trim())) {
         if (result.stderr.includes("SyntaxError") || result.stderr.includes("CompileError")) {
           finalVerdict = "compile-error";
-        } else {
-          if (finalVerdict === "accepted") finalVerdict = "runtime-error";
+        } else if (finalVerdict === "accepted") {
+          finalVerdict = "runtime-error";
         }
         allPassed = false;
-        results.push({ passed: false, input: tc.input, expected: tc.expectedOutput, actual: result.stderr.slice(0, 200), runtimeMs });
+        results.push({ passed: false, input: tc.input, expected: tc.expectedOutput, actual: result.stderr.slice(0, 300), runtimeMs });
         continue;
       }
 
@@ -90,16 +122,19 @@ export async function runTestCases(
       if (!passed) allPassed = false;
 
       results.push({ passed, input: tc.input, expected, actual, runtimeMs });
-    } catch (err) {
+    } catch (err: any) {
       allPassed = false;
+      const runtimeMs = Date.now() - start;
+      totalRuntime += runtimeMs;
+      const detail = err?.response?.data?.message || err?.message || "Execution service unavailable";
       if (finalVerdict === "accepted") finalVerdict = "runtime-error";
-      results.push({ passed: false, input: tc.input, expected: tc.expectedOutput, actual: "Execution error", runtimeMs: Date.now() - start });
+      results.push({ passed: false, input: tc.input, expected: tc.expectedOutput, actual: `Execution error: ${detail}`, runtimeMs });
     }
   }
 
   return {
     verdict: allPassed ? "accepted" : finalVerdict,
     results,
-    runtimeMs: Math.round(totalRuntime / testCases.length),
+    runtimeMs: Math.round(totalRuntime / Math.max(1, results.length)),
   };
 }

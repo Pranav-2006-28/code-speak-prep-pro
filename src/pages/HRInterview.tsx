@@ -6,7 +6,7 @@ import { Progress } from "@/components/ui/progress";
 import { ArrowLeft, Mic, Square, Volume2, ChevronRight, Type, Play, Pause, RotateCcw, Sparkles } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useToast } from "@/hooks/use-toast";
-import { transcribeAudio, generateInterviewFeedback, scoreAnswer, type AnswerScores } from "@/lib/google";
+import type { AnswerScores } from "@/lib/google"; // Keep type only
 import { motion } from "framer-motion";
 import { Textarea } from "@/components/ui/textarea";
 import { InterviewsAPI } from "@/lib/api/interviews";
@@ -33,6 +33,7 @@ const HRInterview = () => {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const timerRef = useRef<number | null>(null);
+  const sessionStartRef = useRef<number>(Date.now());
   const { toast } = useToast();
 
   useEffect(() => {
@@ -47,33 +48,20 @@ const HRInterview = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const hrQuestions = [
-    "Tell me about yourself and your background.",
-    "Why are you interested in this position?",
-    "What are your greatest strengths?",
-    "What is your biggest weakness and how are you working on it?",
-    "Describe a challenging situation you faced and how you handled it.",
-    "Tell me about a time you disagreed with a teammate. How did you resolve it?",
-    "Describe a time you failed. What did you learn?",
-    "Tell me about a time you led a team or a project.",
-    "How do you handle tight deadlines and pressure?",
-    "How do you prioritize when you have multiple tasks?",
-    "Tell me about a time you received harsh feedback.",
-    "Describe your ideal work environment.",
-    "Why are you leaving your current role / why do you want to switch?",
-    "What motivates you at work?",
-    "Where do you see yourself in 5 years?",
-    "Why should we hire you over other candidates?",
-    "What are your salary expectations?",
-    "How do you keep learning and staying updated in your field?",
-    "Tell me about a time you went above and beyond.",
-    "How do you handle criticism from a manager?",
-    "Describe a time you had to convince someone of your idea.",
-    "What's the biggest professional risk you've taken?",
-    "How would your coworkers describe you?",
-    "Tell me about a time you made a mistake at work.",
-    "Do you have any questions for us?",
-  ];
+  const [hrQuestions, setHrQuestions] = useState<string[]>([]);
+
+  useEffect(() => {
+    InterviewsAPI.startHR()
+      .then((data) => setHrQuestions(data.questions))
+      .catch((err) => {
+        toast({
+          title: "Failed to load questions",
+          description: err instanceof Error ? err.message : "Could not reach backend",
+          variant: "destructive",
+        });
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const startRecording = async () => {
     if (audioUrl) { URL.revokeObjectURL(audioUrl); setAudioUrl(null); }
@@ -114,10 +102,20 @@ const HRInterview = () => {
   const processAudio = async (audioBlob: Blob) => {
     setIsLoading(true);
     try {
-      const transcription = await transcribeAudio(audioBlob);
-      await analyzeAnswer(transcription);
-    } catch {
-      toast({ title: "Error", description: "Failed to process audio. Try again.", variant: "destructive" });
+      const q = hrQuestions[currentQuestion];
+      const formData = new FormData();
+      formData.append("question", q);
+      formData.append("type", "hr");
+      formData.append("audio", audioBlob, "answer.webm");
+      
+      const result = await InterviewsAPI.submitAnswer(formData);
+      setTranscript(result.transcript || "Audio received");
+      setScores({ overall: result.score, confidence: result.score, communication: result.score, grammar: result.score, vocabulary: result.score, professionalism: result.score });
+      setFeedback(result.feedback);
+      toast({ title: "✅ Response Analyzed", description: `Score: ${result.score}/100` });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to process audio.";
+      toast({ title: "Audio analysis failed", description: msg, variant: "destructive", duration: 6000 });
     } finally { setIsLoading(false); }
   };
 
@@ -139,13 +137,23 @@ const HRInterview = () => {
   };
 
   const analyzeAnswer = async (text: string) => {
-    setTranscript(text);
     const q = hrQuestions[currentQuestion];
-    const sc = scoreAnswer(q, text);
-    const fb = await generateInterviewFeedback(q, text);
-    setScores(sc);
-    setFeedback(fb);
-    toast({ title: "✅ Response Analyzed", description: `Score: ${sc.overall}/100` });
+    try {
+      const result = await InterviewsAPI.submitTypedAnswer(q, text, "hr");
+      setTranscript(text);
+      setScores({ overall: result.score, confidence: result.score, communication: result.score, grammar: result.score, vocabulary: result.score, professionalism: result.score });
+      setFeedback(result.feedback);
+      toast({
+        title: result.scoringMode === "heuristic" ? "Analyzed (Heuristic)" : "Response Analyzed",
+        description: `Score: ${result.score}/100`,
+      });
+    } catch (err) {
+      toast({
+        title: "Analysis failed",
+        description: err instanceof Error ? err.message : "Could not analyze answer",
+        variant: "destructive",
+      });
+    }
   };
 
   const submitTyped = async () => {
@@ -169,27 +177,40 @@ const HRInterview = () => {
     }
   };
 
-  const finishInterview = () => {
+  const finishInterview = async () => {
     if (!user || !scores) return;
     const final = [...answers, { question: hrQuestions[currentQuestion], answer: transcript, score: scores.overall, feedback, scores }];
     const avg = (k: keyof AnswerScores) => Math.round(final.reduce((a, b) => a + b.scores[k], 0) / final.length);
     const overall = avg("overall");
-    InterviewsAPI.create({
-      userId: user._id,
-      type: "hr",
-      questions: final.map((f) => ({ question: f.question, answer: f.answer, score: f.score, feedback: f.feedback })),
-      scores: {
-        confidence: avg("confidence"),
-        communication: avg("communication"),
-        grammar: avg("grammar"),
-        vocabulary: avg("vocabulary"),
-        professionalism: avg("professionalism"),
-      },
-      overallScore: overall,
-    });
-    setAnswers(final);
-    setSessionSaved(true);
-    toast({ title: "🎉 Session saved", description: `Overall ${overall}/100 added to your readiness.` });
+    const durationMinutes = Math.max(1, Math.round((Date.now() - sessionStartRef.current) / 60000));
+    setIsLoading(true);
+    try {
+      await InterviewsAPI.create({
+        userId: user._id,
+        type: "hr",
+        questions: final.map((f) => ({ question: f.question, answer: f.answer, score: f.score, feedback: f.feedback })),
+        scores: {
+          confidence: avg("confidence"),
+          communication: avg("communication"),
+          grammar: avg("grammar"),
+          vocabulary: avg("vocabulary"),
+          professionalism: avg("professionalism"),
+        },
+        overallScore: overall,
+        durationMinutes,
+      } as any);
+      setAnswers(final);
+      setSessionSaved(true);
+      toast({ title: "Session saved", description: `Overall ${overall}/100 added to your readiness.` });
+    } catch (err) {
+      toast({
+        title: "Could not save session",
+        description: err instanceof Error ? err.message : "Server error",
+        variant: "destructive",
+      });
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const resetInterview = () => {
@@ -204,7 +225,7 @@ const HRInterview = () => {
     speechSynthesis.speak(u);
   };
 
-  const progressPercent = ((currentQuestion + (feedback ? 1 : 0)) / hrQuestions.length) * 100;
+  const progressPercent = hrQuestions.length > 0 ? ((currentQuestion + (feedback ? 1 : 0)) / hrQuestions.length) * 100 : 0;
 
   return (
     <div className="min-h-screen bg-background">
@@ -212,7 +233,7 @@ const HRInterview = () => {
       <div className="bg-card border-b border-border px-4 py-3">
         <div className="max-w-6xl mx-auto flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link to="/">
+            <Link to="/dashboard">
               <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground">
                 <ArrowLeft className="h-4 w-4 mr-1" /> Home
               </Button>
@@ -231,7 +252,7 @@ const HRInterview = () => {
       </div>
 
       <div className="max-w-5xl mx-auto p-4">
-        {!isInterviewStarted ? (
+        {!isInterviewStarted || hrQuestions.length === 0 ? (
           <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="max-w-lg mx-auto mt-16">
             <Card className="border-border/50 text-center">
               <CardHeader>
@@ -248,8 +269,8 @@ const HRInterview = () => {
                   <p>🤖 Get instant AI transcription & feedback</p>
                   <p>📈 Improve communication skills</p>
                 </div>
-                <Button onClick={() => setIsInterviewStarted(true)} size="lg" className="gradient-success text-white hover:opacity-90 w-full">
-                  Start Interview
+                <Button onClick={() => setIsInterviewStarted(true)} disabled={hrQuestions.length === 0} size="lg" className="gradient-success text-white hover:opacity-90 w-full">
+                  {hrQuestions.length === 0 ? "Loading questions..." : "Start Interview"}
                 </Button>
               </CardContent>
             </Card>
